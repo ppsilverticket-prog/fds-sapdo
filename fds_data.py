@@ -375,10 +375,16 @@ class Case:
                 shown[self.obst_key[(mesh, number)]] = on
         return shown
 
-    def walls(self, plane, time):
-        """단면이 지나는 벽의 (가로 시작, 끝, 세로 시작, 끝). 단면 바로 위에 얹힌 슬래브는 넣지 않습니다."""
+    def bodies(self, plane, time, names, skip=()):
+        """SURF 이름이 names에 드는 OBST 가운데 단면이 지나는 것의 (가로 시작, 끝, 세로 시작, 끝).
+
+        한 면이라도 skip에 들면 뺍니다. 단면 바로 위에 얹힌 슬래브는 넣지 않습니다.
+        """
+        def uses(group):
+            return np.isin(self.obst_surf, [n for n, s in enumerate(self.surfaces) if s in group]).any(axis=1)
+
         lo, hi = self.obst_box[:, 2 * plane.axis], self.obst_box[:, 2 * plane.axis + 1]
-        hit = self._visible(time) & (lo < plane.pos - EPS) & (hi >= plane.pos - EPS)
+        hit = self._visible(time) & (lo < plane.pos - EPS) & (hi >= plane.pos - EPS) & uses(names) & ~uses(skip)
         a, b = IN_PLANE[plane.axis]
         return np.unique(self.obst_box[hit][:, [2 * a, 2 * a + 1, 2 * b, 2 * b + 1]], axis=0)
 

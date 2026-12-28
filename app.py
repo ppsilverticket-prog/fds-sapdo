@@ -22,7 +22,7 @@ VIEWS = {"전체": "full", "확대": "zoom", "전체 + 확대": "both"}
 LAYOUTS = {"시각마다 따로 저장": "separate", "한 장에 모으기": "grid"}
 HELP = """1. [.smv 추가] 또는 [폴더에서 찾기]로 FDS 결과를 불러옵니다. 여러 개를 넣으면 같은 설정으로 함께 저장합니다.
 2. [그림] 탭에서 물리량, 단면, 시각을 고릅니다. 시각은 60, 120, 180처럼 여러 개를 적을 수 있습니다.
-3. [도면 표시] 탭에서 SURF마다 제트팬·급기·배기·화점 역할을 확인하고 고칩니다.
+3. [도면 표시] 탭에서 SURF마다 제트팬, 급기, 배기, 화점, 벽, 기둥 같은 역할을 확인하고 고칩니다.
 4. 확대할 곳은 미리보기에서 마우스로 끌어 고릅니다.
 5. [저장] 탭에서 폴더와 형식을 정하고 [그림 저장]을 누릅니다.
 
@@ -91,7 +91,7 @@ class App(tk.Tk):
     def _variables(self):
         st = fg.Settings()
         text = dict(quantity="", plane="", times="60, 120, 180", average="0", vmin="0", vmax="1.2", cmap=st.cmap,
-                    threshold="", spacing="", min_speed="0.05", arrow_speed="", wall_color=st.wall_color, depth0="",
+                    threshold="", spacing="", min_speed="0.05", arrow_speed="", depth0="",
                     depth1="", point_words=st.point_words, view="전체", zoom0="", zoom1="", zoom2="", zoom3="", title="",
                     width="16", dpi="300", font_size="9", layout="시각마다 따로 저장", columns="",
                     outdir=str(Path.home() / "FDS 삽도"))
@@ -232,7 +232,7 @@ class App(tk.Tk):
 
     def _color(self, name):
         def make(p):
-            b = tk.Button(p, width=3, relief="solid", bd=1, bg=self.v[name].get(), activebackground=self.v[name].get())
+            b = tk.Button(p, width=2, relief="solid", bd=1, bg=self.v[name].get(), activebackground=self.v[name].get())
 
             def pick():
                 color = colorchooser.askcolor(self.v[name].get(), parent=self)[1]
@@ -246,7 +246,7 @@ class App(tk.Tk):
     def _tab_marks(self, f):
         self._head(f, "SURF별 역할")
         r = f.grid_size()[1]
-        f.rowconfigure(r, weight=1)
+        f.rowconfigure(r, weight=1, minsize=self.px(110))      # 화면이 작아도 표가 밀려 사라지지 않게 합니다
         box = ttk.Frame(f)
         box.grid(row=r, column=0, columnspan=2, sticky="nsew")
         self.surf_tree = ttk.Treeview(box, columns=("surf", "count", "role"), show="headings", height=7)
@@ -260,7 +260,8 @@ class App(tk.Tk):
         role = tk.StringVar(self)
 
         def combo(p):
-            self.role_box = ttk.Combobox(p, textvariable=role, values=[*fg.ROLES, fg.NO_ROLE], width=12, state="readonly")
+            self.role_box = ttk.Combobox(p, textvariable=role, values=[*fg.ROLES, fg.NO_ROLE], width=12, state="readonly",
+                                         height=len(fg.ROLES) + 1)
             self.role_box.bind("<<ComboboxSelected>>", lambda _: self._set_role(role.get()))
             return self.role_box
         self._row(f, "고른 SURF를", combo, self._text("(으)로 표시"))
@@ -271,16 +272,14 @@ class App(tk.Tk):
         grid.grid(row=f.grid_size()[1], column=0, columnspan=2, sticky="ew")
         for n in range(len(fg.ROLES)):
             cell = ttk.Frame(grid)
-            cell.grid(row=n // 2, column=n % 2, sticky="w", padx=(0, self.px(12)), pady=self.px(2))
+            cell.grid(row=n // 3, column=n % 3, sticky="w", padx=(0, self.px(6)), pady=self.px(1))
             self._color(f"color{n}")(cell).pack(side="left")
-            ttk.Entry(cell, textvariable=self.v[f"label{n}"], width=14).pack(side="left", padx=self.px(4))
+            ttk.Entry(cell, textvariable=self.v[f"label{n}"], width=8).pack(side="left", padx=self.px(3))
         cell = ttk.Frame(grid)
-        cell.grid(row=2, column=1, sticky="w", pady=self.px(2))
-        self._color("wall_color")(cell).pack(side="left")
-        ttk.Checkbutton(cell, text="벽·기둥 표시", variable=self.v["walls"]).pack(side="left", padx=self.px(4))
+        cell.grid(row=len(fg.ROLES) // 3, column=len(fg.ROLES) % 3, columnspan=2, sticky="w")
+        ttk.Checkbutton(cell, text="벽·기둥 표시", variable=self.v["walls"]).pack(side="left")
         self._row(f, "표시 범위 (m)", self._entry("depth0"), self._text("~"), self._entry("depth1"),
-                  hint="단면에 수직인 방향의 범위입니다. 여러 층이면 그 층의 바닥~천장 높이를 적으세요. "
-                       "빈칸이면 평면도는 모든 높이, 세로 단면은 앞뒤 1 m를 표시합니다.")
+                  hint="비우면 평면도는 모든 높이, 세로 단면은 앞뒤 1 m를 표시합니다.")
         self._row(f, "측정점 이름", self._entry("point_words", 24))
         self.point_note = ttk.Label(f, foreground="#666666", wraplength=self.px(390), justify="left")
         self.point_note.grid(row=f.grid_size()[1], column=0, columnspan=2, sticky="w")
@@ -511,14 +510,26 @@ class App(tk.Tk):
                 old = used.get(name, (0, 0))
                 used[name] = (old[0] + vents, old[1] + obsts)
         self.surf_tree.delete(*self.surf_tree.get_children())
+        solid = (fg.ROLES[fg.WALL], fg.ROLES[fg.COLUMN])
         role = {name: self.roles.get(name) or fg.guess_role(name) for name in used}
-        for name in sorted(used, key=lambda s: (role[s] == fg.NO_ROLE, s)):
+        for name, (_, obsts) in used.items():
+            if not obsts and role[name] in solid:                # VENT에만 쓰인 SURF는 벽으로 그릴 것이 없습니다
+                role[name] = fg.NO_ROLE
+        order = [*fg.ROLES, fg.NO_ROLE]
+        for name in sorted(used, key=lambda s: (order.index(role[s]), s)):
             self.surf_tree.insert("", "end", iid=name, values=(name, f"{used[name][0]} / {used[name][1]}", role[name]))
 
     def _set_role(self, role):
+        only_vent = []
         for name in self.surf_tree.selection():
+            if role in (fg.ROLES[fg.WALL], fg.ROLES[fg.COLUMN]) and self.surf_tree.set(name, "count").endswith("/ 0"):
+                only_vent.append(name)
+                continue
             self.roles[name] = role
             self.surf_tree.set(name, "role", role)
+        if only_vent:
+            messagebox.showinfo(APP, "벽과 기둥은 OBST에만 쓸 수 있습니다.\n"
+                                     f"VENT에만 쓰인 SURF라 바꾸지 않았습니다: {', '.join(only_vent)}", parent=self)
         self.changed()
 
     def _sync_points(self):
@@ -582,7 +593,7 @@ class App(tk.Tk):
             quantity=q, axis=plane.axis, pos=plane.pos, times=self._times(), average=num("average", "앞뒤 평균", low=0),
             vmin=lo, vmax=hi, cmap=v["cmap"].get(), reverse=v["reverse"].get(), threshold=num("threshold", "기준선", True),
             arrows=v["arrows"].get(), spacing=spacing, min_speed=num("min_speed", "최소 풍속", low=0), arrow_speed=arrow_speed,
-            walls=v["walls"].get(), wall_color=v["wall_color"].get(), roles=dict(self.roles),
+            walls=v["walls"].get(), roles=dict(self.roles),
             role_labels=[v[f"label{n}"].get() for n in range(len(fg.ROLES))],
             role_colors=[v[f"color{n}"].get() for n in range(len(fg.ROLES))],
             depth=[num("depth0", "표시 범위", True), num("depth1", "표시 범위", True)], point_words=v["point_words"].get(),
@@ -596,7 +607,7 @@ class App(tk.Tk):
             return "" if value is None else f"{value:g}"
         texts = dict(times=", ".join(show(t) for t in st.times), average=show(st.average), vmin=show(st.vmin), vmax=show(st.vmax),
                      cmap=st.cmap, threshold=show(st.threshold), spacing=show(st.spacing), min_speed=show(st.min_speed),
-                     arrow_speed=show(st.arrow_speed), wall_color=st.wall_color, depth0=show(st.depth[0]),
+                     arrow_speed=show(st.arrow_speed), depth0=show(st.depth[0]),
                      depth1=show(st.depth[1]), point_words=st.point_words, title=st.title, width=show(st.width),
                      dpi=show(st.dpi), font_size=show(st.font_size), columns=show(st.columns),
                      view=next(k for k, x in VIEWS.items() if x == st.view),

@@ -22,10 +22,20 @@ CM = 1 / 2.54
 INK, ARROW = "#111111", "#1B1630"
 MAX_HEIGHT = 24.0                      # 그림 세로 한계 (cm). A4 본문에 들어가는 크기
 
-ROLES = ("제트팬", "급기", "배기", "화점", "개구부")
+ROLES = ("제트팬", "급기", "배기", "화점", "개구부", "벽", "기둥")
+FAN, WALL, COLUMN = 0, 5, 6            # ROLES에서의 번호. 벽과 기둥은 OBST에만 씁니다
 NO_ROLE = "표시 안 함"
-ROLE_COLORS = ("#F2590C", "#17A2B8", "#1E8E4E", "#E11D2E", "#8A6D3B")
-ROLE_WORDS = (r"jet|fan|제트|유인|팬", r"supply|급기", r"exhaust|배기|제연", r"fire|burner|hrr|kW|화원|화점|화재", r"^open$")
+ROLE_COLORS = ("#F2590C", "#17A2B8", "#1E8E4E", "#E11D2E", "#8A6D3B", "#2F6FD0", "#475569")
+# 위에서부터 먼저 맞는 것으로 정합니다. '방화벽(FIRE WALL)'이 화점이 되지 않도록 벽을 화점보다 먼저 봅니다
+ROLE_WORDS = (
+    ("제트팬", r"jet|fan|제트|유인|팬"),
+    ("급기", r"supply|급기"),
+    ("배기", r"exhaust|배기|제연"),
+    ("기둥", r"column|pillar|기둥"),
+    ("벽", r"wall|shutter|door|벽|셔터|방화문"),
+    ("화점", r"fire|burner|hrr|kW|화원|화점|화재"),
+    ("개구부", r"^open$"),
+)
 
 CMAPS = {
     "보라": ["#FFFFFF", "#CFC6F6", "#8A76E6"],
@@ -74,11 +84,8 @@ def preset_for(quantity, unit=""):
 
 
 def guess_role(surface):
-    """SURF 이름을 보고 역할을 짐작합니다. 화면에서 고칠 수 있습니다."""
-    for role, words in zip(ROLES, ROLE_WORDS):
-        if re.search(words, surface, re.I):
-            return role
-    return NO_ROLE
+    """SURF 이름을 보고 역할을 짐작합니다. 알 수 없으면 벽으로 봅니다. 화면에서 고칠 수 있습니다."""
+    return next((role for role, words in ROLE_WORDS if re.search(words, surface, re.I)), ROLES[WALL])
 
 
 @dataclass
@@ -101,8 +108,7 @@ class Settings:
     min_speed: float = 0.05
     arrow_speed: float = None          # 이 풍속에서 화살표가 가장 김. None이면 자동
     # 도면 표시
-    walls: bool = True
-    wall_color: str = "#2F6FD0"
+    walls: bool = True                 # 벽과 기둥 표시
     roles: dict = field(default_factory=dict)          # SURF 이름 -> 역할 (고친 것만)
     role_labels: list = field(default_factory=lambda: list(ROLES))
     role_colors: list = field(default_factory=lambda: list(ROLE_COLORS))
@@ -127,7 +133,14 @@ class Settings:
     @classmethod
     def from_dict(cls, d):
         known = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in d.items() if k in known})
+        st = cls(**{k: v for k, v in d.items() if k in known})
+        # 벽·기둥 역할이 없던 때 저장한 작업 파일은 모자란 이름과 색을 채웁니다
+        old = len(st.role_colors)
+        st.role_labels = [*st.role_labels, *ROLES[len(st.role_labels):]]
+        st.role_colors = [*st.role_colors, *ROLE_COLORS[old:]]
+        if old <= WALL and d.get("wall_color"):
+            st.role_colors[WALL] = d["wall_color"]
+        return st
 
     def role_of(self, surface):
         return self.roles.get(surface) or guess_role(surface)
@@ -258,12 +271,14 @@ def role_marks(shot, st):
     if lo is None and hi is None and shot.plane.axis != 2:       # 세로 단면은 가까운 것만
         lo, hi = shot.plane.pos - 1.0, shot.plane.pos + 1.0
     depth = (-np.inf if lo is None else lo, np.inf if hi is None else hi)
+    names = [{s for s in shot.case.surfaces if st.role_of(s) == role} for role in ROLES]
     out = []
-    for n, role in enumerate(ROLES):
-        names = {s for s in shot.case.surfaces if st.role_of(s) == role}
-        boxes = shot.case.marks(shot.plane, shot.times[1], names, depth, whole=n == 0) if names else np.zeros((0, 4))
-        if len(boxes):
-            out.append((n, boxes))
+    if st.walls:
+        out.append((WALL, shot.case.bodies(shot.plane, shot.times[1], names[WALL], skip=names[COLUMN])))
+        out.append((COLUMN, shot.case.bodies(shot.plane, shot.times[1], names[COLUMN])))
+    for n in range(WALL):
+        out.append((n, shot.case.marks(shot.plane, shot.times[1], names[n], depth, whole=n == FAN)))
+    out = [(n, boxes) for n, boxes in out if len(boxes)]
     words = [w.strip().lower() for w in st.point_words.split(",") if w.strip()]
     return out, shot.case.points(shot.plane, words, depth)
 
@@ -278,11 +293,11 @@ def draw_panel(ax, shot, st, box, width, marks, points):
                 ax.contour(f.pa, f.pb, f.points.T, levels=[st.threshold], colors=INK, linewidths=1.3, zorder=2)
     if shot.arrows:
         draw_arrows(ax, shot, st, box, width)
-    if st.walls:
-        draw_boxes(ax, shot.case.walls(shot.plane, shot.times[1]), st.wall_color, 1.2, 4)
     size = st.font_size
     for n, boxes in marks:
-        if n == 0:
+        if n in (WALL, COLUMN):
+            draw_boxes(ax, boxes, st.role_colors[n], 1.2, 4)
+        elif n == FAN:
             ax.plot((boxes[:, 0] + boxes[:, 1]) / 2, (boxes[:, 2] + boxes[:, 3]) / 2, "s", color=st.role_colors[n],
                     mec="white", mew=0.6, ms=size * 0.65, zorder=6)
         else:
@@ -303,12 +318,19 @@ def color_scale(st):
     return Normalize(st.vmin, st.vmax), LinearSegmentedColormap.from_list("fds", colors[::-1] if st.reverse else colors)
 
 
+def has_columns(shots, st):
+    return any(obsts and st.role_of(name) == ROLES[COLUMN]
+               for case in {s.case for s in shots} for name, (_, obsts) in case.surface_usage().items())
+
+
 def legend_handles(shots, st, marks, any_points):
     present = {n for m in marks for n, _ in m}
-    handles = [Patch(color=st.wall_color, label="벽·기둥")] if st.walls else []
-    for n in sorted(present):
+    handles = []
+    for n in sorted(present, key=lambda n: (n not in (WALL, COLUMN), n)):
         color, label = st.role_colors[n], st.role_labels[n]
-        handles.append(Line2D([], [], marker="s", ls="", color=color, ms=st.font_size * 0.65, label=label) if n == 0
+        if n == WALL and label == ROLES[WALL] and not has_columns(shots, st):
+            label = "벽·기둥"                                      # 기둥을 따로 나누지 않은 모델
+        handles.append(Line2D([], [], marker="s", ls="", color=color, ms=st.font_size * 0.65, label=label) if n == FAN
                        else Patch(color=color, label=label))
     if any_points:
         handles.append(Line2D([], [], marker="D", ls="", color="black", ms=st.font_size * 0.45, label="측정점"))
